@@ -4,8 +4,10 @@
 # "gpu processes" (other compute processes via nvidia-smi --query-compute-apps; warn above 300 MB) and "precision";
 # the nvidia-smi readers (gpu_info, gpu_processes) are shared with app.py's startup.json; the environment hint names
 # python.torch; with policy.prompt_dataset set, a "prompt dataset" row (exists, readable) and zarr, numcodecs and
-# imagecodecs in the imports row.
-"""`python -m policy_deploy.policy.self_check [--station FILE] [--mock] [--json]`: the policy rows of
+# imagecodecs in the imports row; 2026-11-29: --gripper regular|teleop (from policy_deploy check|run) goes to
+# Settings.load (a mismatch with the checkpoint's training data fails the settings row) and a "gripper" row.
+"""`python -m policy_deploy.policy.self_check [--station FILE] [--mock] [--gripper regular|teleop] [--json]`: the
+policy rows of
 `policy_deploy check` (STRUCTURE.md 5.2, 9.2).
 
 With --json: one JSON object per line, {"name", "status", "detail"}, status pass | warn | fail | info. Exits 0 unless
@@ -27,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence, TextIO
 
 from policy_deploy.policy.errors import SettingsError
+from policy_deploy.policy.gripper_map import CHOICES as GRIPPER_CHOICES
 from policy_deploy.policy.settings import Settings
 
 MODEL_MODULES = ("torch", "dill", "hydra", "timm", "diffusers", "behavior_prompting")
@@ -92,8 +95,9 @@ def gpu_processes(run: Runner = _run_nvidia_smi) -> list[dict[str, Any]] | None:
 
 class SelfCheck:
     def __init__(self, station: Path | None, mock: bool, out: TextIO, as_json: bool = True,
-                 nvidia_smi: Runner = _run_nvidia_smi) -> None:
+                 nvidia_smi: Runner = _run_nvidia_smi, gripper: str | None = None) -> None:
         self._station = station
+        self._gripper = gripper
         self._mock = mock
         self._out = out
         self._json = as_json
@@ -108,7 +112,7 @@ class SelfCheck:
 
     def run(self) -> None:
         try:
-            settings = Settings.load(self._station, self._mock)
+            settings = Settings.load(self._station, self._mock, self._gripper)
         except SettingsError as e:
             self.emit("settings", "fail", "; ".join(e.problems))
             return
@@ -116,6 +120,7 @@ class SelfCheck:
         self.emit("kind", "info", f"policy kind: {settings.active_kind}" + (" (--mock)" if settings.mock else ""))
         if settings.active_kind == "diffusion":
             self._check_checkpoint(settings)
+            self._check_gripper(settings)
             if settings.prompt_dataset is not None:
                 self._check_prompt_dataset(settings)
             torch = self._check_imports(MODEL_MODULES + (PROMPT_MODULES if settings.prompt_dataset else ()))
@@ -148,6 +153,18 @@ class SelfCheck:
             st = path.stat()
             mtime = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
             self.emit("checkpoint", "pass", f"{path} ({st.st_size / 1e9:.2f} GB, modified {mtime})")
+
+    def _check_gripper(self, settings: Settings) -> None:
+        if settings.gripper is None or settings.gripper_map is None:
+            self.emit("gripper", "fail", "no gripper map chosen: policy_deploy check|run need --regular or --teleop")
+            return
+        m = settings.gripper_map
+        detail = (f"--{settings.gripper}: robot {m.robot_closed_m:.3f}-{m.robot_open_m:.3f} m <-> training "
+                  f"{m.training_closed_m:.3f}-{m.training_open_m:.3f} m; {settings.gripper_training}")
+        if settings.gripper_training_known:
+            self.emit("gripper", "pass", detail + " (matches)")
+        else:
+            self.emit("gripper", "warn", detail + f": not checked, trusting --{settings.gripper}")
 
     def _check_prompt_dataset(self, settings: Settings) -> None:
         path = settings.prompt_dataset
@@ -230,9 +247,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--station", type=Path, default=None,
                     help="the station file (default: deployment/policy_deploy/station.yaml)")
     ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--gripper", choices=GRIPPER_CHOICES, default=None,
+                    help="the gripper map (config/policy.yaml gripper_maps); required for kind diffusion")
     ap.add_argument("--json", action="store_true", help="one JSON check line per row (for policy_deploy check)")
     a = ap.parse_args(argv)
-    SelfCheck(a.station, a.mock, sys.stdout, as_json=a.json).run()
+    SelfCheck(a.station, a.mock, sys.stdout, as_json=a.json, gripper=a.gripper).run()
     return 0
 
 

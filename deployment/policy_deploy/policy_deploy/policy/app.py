@@ -3,7 +3,8 @@
 # _policy_alone folder), FATAL line through print_fatal; Settings.load(station, mock); startup.json adds precision,
 # the CUDA allocator's peaks after the warm-up (policy.memory_stats(): torch.cuda.max_memory_allocated/reserved) and,
 # for a CUDA policy, nvidia-smi's GPU name, used/total memory and power limit; a PromptablePolicy is prompted with its
-# warm_up_prompt() (the longest demo) before the warm-up inferences (startup.json warmup_prompt).
+# warm_up_prompt() (the longest demo) before the warm-up inferences (startup.json warmup_prompt); 2026-11-29: the
+# gripper choice (--gripper) goes to Settings.load and is logged with the map and the training data found.
 """PolicyApp: start-up order, warm-up, ready file, serving, FATAL line (STRUCTURE.md 5.4)."""
 
 from __future__ import annotations
@@ -80,8 +81,9 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 class PolicyApp:
-    def __init__(self, args: ProcessArgs) -> None:
+    def __init__(self, args: ProcessArgs, gripper: str | None = None) -> None:
         self._args = args
+        self._gripper = gripper                  # regular | teleop (--gripper); None: kind diffusion refuses
         self._stop = threading.Event()
 
     def run(self) -> int:
@@ -103,10 +105,12 @@ class PolicyApp:
             return print_fatal(NAME, f"unexpected error: {type(e).__name__}: {e}", "see the log above")
 
     def _run(self) -> int:
-        settings = Settings.load(self._args.station, self._args.mock)
+        settings = Settings.load(self._args.station, self._args.mock, self._gripper)
         out_dir = self._args.out_dir(settings.session_root)
         log.info("kind %s%s, precision %s; session folder %s", settings.active_kind,
                  " (--mock)" if settings.mock else "", settings.precision, out_dir)
+        log.info("gripper map %s %s; training data: %s", settings.gripper,
+                 settings.gripper_map.as_dict() if settings.gripper_map else None, settings.gripper_training)
 
         t0 = time.monotonic()
         policy = build_policy(settings)

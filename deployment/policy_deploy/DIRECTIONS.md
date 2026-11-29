@@ -22,12 +22,12 @@ The setting-up steps further down are done once. After that, every session is th
 ### 2. Open two terminals
 
 Paste this start-up block into **both** terminals. `U`, `F` and `D` are shortcuts for the commands below; `RUN` is the
-policy for this session (the list in step 3).
+policy for this session and `G` its gripper flag (both from the list in step 3).
 
 ```bash
 cd ~/Capstone/deployment/policy_deploy && unset PYTHONPATH
 U="$HOME/envs/policy_deploy/bin/policy_deploy use"; F="--precision bf16 --diffusion-steps 8 --exec-h 12"; D=~/Capstone/data
-RUN=$D/PICK_DOUBLE/policy/run_002_2026-11-19
+RUN=$D/PICK_DOUBLE/policy/run_002_2026-11-19; G=--regular
 ```
 
 - **Terminal 1** runs the policy (steps 3 and 4).
@@ -40,10 +40,15 @@ $U $RUN $F
 ```
 
 `use` writes the policy into `station.yaml`; it stays chosen until the next `use`. The three speed options (`$F`) are
-what this laptop's GPU needs to keep up. Set `RUN` to one of these, in **both** terminals:
+what this laptop's GPU needs to keep up. Set `RUN` to one of these, in **both** terminals, and `G` to its flag:
+`G=--regular` for every handheld-rig policy (PICK_TEST1, PICK_DOUBLE), `G=--teleop` for the teleop_marker ones.
 
 | Group | `RUN=` | Name | Data |
 |---|---|---|---|
+| teleop_marker, plain diffusion (`G=--teleop`) | `$D/teleop_marker/policy/run_002_2026-11-20` | teleop-8 | teleop_marker-n8: the sim's best |
+| | `$D/teleop_marker/policy/run_004_2026-11-20` | teleop-16 | teleop_marker-n16 |
+| | `$D/teleop_marker/policy/run_006_2026-11-20` | teleop-20 | teleop_marker-n20 |
+| | `$D/teleop_marker/policy/run_008_2026-11-20` | teleop-24 | teleop_marker-n24 |
 | PICK_TEST1, behavior prompting | `$D/PICK_TEST1/policy/run_020_2026-11-19` | BP-10 | pick1-ep10-v1 |
 | | `$D/PICK_TEST1/policy/run_012_2026-11-18` | BP-15 | pick1-ep15-v1 |
 | | `$D/PICK_TEST1/policy/run_014_2026-11-18` | BP-20 | pick1-ep20-v1 |
@@ -62,14 +67,19 @@ what this laptop's GPU needs to keep up. Set `RUN` to one of these, in **both** 
 A behavior-prompting (BP) policy is shown one recorded demo before each episode: the first by default, another with
 `--prompt-index N` after `$F`. No motion at all (tests the cameras, the link and the timing): `$U hold_still`.
 
+The gripper flag picks how finger widths are translated (`gripper_maps` in `config/policy.yaml`): `--regular` maps the
+handheld gripper's 51–90 mm onto the robot's 30–40 mm; `--teleop` passes the robot's own 0–40 mm through unchanged (the
+teleop demos recorded the robot's widths). A flag that does not fit the run's training data is refused by `check` and
+`run` (`--teleop does not match the checkpoint: ...: use --regular`).
+
 ### 4. Terminal 1: check, then run
 
 ```bash
-~/envs/policy_deploy/bin/policy_deploy check
-~/envs/policy_deploy/bin/policy_deploy run
+~/envs/policy_deploy/bin/policy_deploy check $G
+~/envs/policy_deploy/bin/policy_deploy run $G
 ```
 
-`check` must end `ready` with no `FAIL` row. `run` loads the policy (about 15 s, a warm-up included), then shows
+`check` must end `ready` with no `FAIL` row; its `gripper` row names the map and the training data it matched. `run` loads the policy (about 15 s, a warm-up included), then shows
 `[idle] arm idle | cams ok 30/ok 30 fps | ...`. Leave it running for the whole session.
 
 ### 5. Each trial
@@ -247,11 +257,12 @@ With `control_deploy run` running on the PC (and no laptop run), checks the link
 
 ### 7. The real run (hold still)
 
-The first run with the real arm. The PC must already have done its bring-up (the PC's directions, step 10).
+The first run with the real arm. The PC must already have done its bring-up (the PC's directions, step 10). Hold
+still sends no widths, so either gripper flag works.
 
 ```bash
-~/envs/policy_deploy/bin/policy_deploy check
-~/envs/policy_deploy/bin/policy_deploy run
+~/envs/policy_deploy/bin/policy_deploy check --regular
+~/envs/policy_deploy/bin/policy_deploy run --regular
 ```
 
 - **Good:** see the `run` section. PC `h` (and `p` once the start pose is set), then `c` here: the arm stays still
@@ -277,7 +288,7 @@ The first run with the real arm. The PC must already have done its bring-up (the
 **When:** before every run. It moves nothing (it talks to the PC for about 2 s: never run it during a run).
 
 ```bash
-~/envs/policy_deploy/bin/policy_deploy check
+~/envs/policy_deploy/bin/policy_deploy check --regular    # or --teleop: the policy's gripper flag (Running trials, step 3)
 ```
 
 **Good:** a table where no row says `FAIL`, ending `policy_deploy check: ready (N warning(s))`. `WARN Wi-Fi` (not
@@ -290,7 +301,7 @@ on both (and rebuild on the PC).
 **When:** every session, after the PC is `ready`.
 
 ```bash
-~/envs/policy_deploy/bin/policy_deploy run
+~/envs/policy_deploy/bin/policy_deploy run --regular      # or --teleop, the same flag as check
 ```
 
 **Keys:** `c y n s q` (table at the top).
@@ -320,7 +331,8 @@ running; it only rewrites the `policy:` and `manager:` sections of `station.yaml
 ~/envs/policy_deploy/bin/policy_deploy use hold_still
 ```
 
-**Good:** the changed lines, then `policy_deploy use: station.yaml now runs <run>. Next: policy_deploy check`.
+**Good:** the changed lines, then `policy_deploy use: station.yaml now runs <run>. Next: policy_deploy check --regular
+(handheld-rig runs) or --teleop (teleop_marker runs)`.
 Options not given keep their current value. Rarely needed: `--task NAME` (a dataset with several tasks),
 `--prompt-dataset FILE --prompt-split all` (demos the policy never trained on), `--station FILE`.
 
@@ -504,7 +516,7 @@ Once a policy has been trained on data from this rig and fetched to the laptop (
    ```
 
    Good: it prints the lines of `station.yaml` it changed, then
-   `policy_deploy use: station.yaml now runs run_006_2026-11-18. Next: policy_deploy check`.
+   `policy_deploy use: station.yaml now runs run_006_2026-11-18. Next: policy_deploy check --regular ...`.
 
    It finds everything in the run folder by itself: the checkpoint (`checkpoints/*.ckpt`), whether it is a prompting
    checkpoint, and for one that is, the demos it trained on (`../../package/<dataset>/<dataset>.zarr.zip`) and the
@@ -523,7 +535,7 @@ Once a policy has been trained on data from this rig and fetched to the laptop (
    If anything is missing it prints `policy_deploy use: FAIL ...` with a hint, and `station.yaml` is not changed. The
    usual one: `no checkpoint in .../checkpoints` (the run was not fetched: `train/fetch.sh <folder> <run>`).
 
-3. **Try it without the arm (optional):** `policy_deploy run --mock` runs the chosen policy against a fake Pi and a
+3. **Try it without the arm (optional):** `policy_deploy run --mock --regular` (or `--teleop`) runs the chosen policy against a fake Pi and a
    fake PC. It plays the recorded Pi episode `~/Downloads/data/incoming/episode_000152` (a PICK_TEST1 demo; the
    default in `config/frames_process.yaml`). Another one: `frames: {mock_episode: <a folder with meta.json>}` in
    `station.yaml`.
@@ -607,7 +619,9 @@ Plugged in, on AC power: on battery or power-saver the start-up limits are misse
 | `franka_control restarted on the PC` | the PC was restarted during the run: run again |
 | `the PC is driving an episode for another C3 client` | stop the other laptop run, `pc_probe` or the PC's `console` |
 | `c: the PC refused start: refused: not at the start pose: press h, then p on the PC` | on the PC: `h`, wait, `p`; then `c` here |
-| `warm-up inference failed: ...` | the policy failed on its test input before the run: the message says what; `gripper_map` and `warmup_gripper_width_m` in `config/policy.yaml` |
+| `warm-up inference failed: ...` | the policy failed on its test input before the run: the message says what; `gripper_maps` and `warmup_gripper_width_m` in `config/policy.yaml` |
+| `error: one of the arguments --regular --teleop is required` | add the policy's gripper flag to `check` / `run` (Running trials, step 3) |
+| `--teleop does not match the checkpoint: ...: use --regular` (or the other way round) | the flag does not fit the run's training data: use the flag it names |
 | `field 'eef_rot6d': ... vectors not perpendicular` during an episode | the model's rotation output went bad (its two vectors more than about 6° off square, `rot6d_dot_max` 0.1): the policy is unsure of what it sees. Look at its images (`probe --live`), try `--precision fp32` and more `--diffusion-steps` if the timing allows |
 | `the PC's gate rejected waypoint N: outside workspace box ...` | the policy aimed outside the PC's box. The laptop now clamps every waypoint into it first (`workspace_clamp_m` in `config/manager.yaml`; the manager log lists each clamp), so this should not happen; if it does, the laptop's `control_deploy/franka_control/config.yaml` differs from the PC's: `git pull` on both. Fault on the PC: Ctrl-C and `control_deploy run` there |
 | `FAILED frames during start-up: not ready after 30 s` | the Pi stream isn't arriving: `pi_collect` |

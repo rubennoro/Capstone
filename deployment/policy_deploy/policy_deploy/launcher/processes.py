@@ -4,7 +4,8 @@
 # their checks are the rows of STRUCTURE.md 9.2; heavy checks run as subprocesses (frames.rig_file --json,
 # policy.self_check --json, manager.self_check --json, manager.pc_probe --check --json); no c0/H.264/time-sync rows;
 # the manager's heartbeat and homing rules moved into manager.self_check and pc_probe (link.yaml and the PC's hello,
-# not franka_control's config); torch is python.torch for kind diffusion.
+# not franka_control's config); torch is python.torch for kind diffusion; 2026-11-29: PolicyProcess passes the
+# gripper choice (policy_deploy check|run --regular | --teleop) as --gripper to the policy process and its self-check.
 """The laptop's processes as the launcher starts and checks them (STRUCTURE.md 9.1, 9.2)."""
 from __future__ import annotations
 
@@ -95,6 +96,13 @@ class PolicyProcess(ManagedProcess):
     READY_HINT = ("model loaded, warmed up, C4 answers; check policy.kind, policy.checkpoint, policy.device "
                   "and the GPU")
 
+    def __init__(self, *args, gripper: str | None = None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.gripper = gripper                       # regular | teleop: config/policy.yaml gripper_maps
+
+    def command(self) -> list[str]:
+        return super().command() + (["--gripper", self.gripper] if self.gripper else [])
+
     def kind(self) -> str | None:
         """The kind that runs: policy.mock_kind under --mock, else policy.kind."""
         return self.config.get("mock_kind") if self.mock else self.config.get("kind")
@@ -144,6 +152,7 @@ class PolicyProcess(ManagedProcess):
             return [CheckResult(self.NAME, "self_check", "info", f"not run: {'; '.join(e.problems)}")]
         cmd = [python, "-m", "policy_deploy.policy.self_check", "--station", str(self.station.path)]
         cmd += ["--mock"] if self.mock else []
+        cmd += ["--gripper", self.gripper] if self.gripper else []
         cmd.append("--json")
         return check_helpers.json_check_lines(
             self.NAME, cmd, float(self.config["self_check_timeout_s"]), self.folder,

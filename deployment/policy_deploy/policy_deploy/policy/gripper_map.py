@@ -1,5 +1,9 @@
 """GripperMap: the handheld gripper's widths (what the model learned) <-> the robot's fingertip opening.
 
+There are two maps in config/policy.yaml gripper_maps, picked by `policy_deploy check|run --regular|--teleop`:
+`regular` (below) for handheld-rig data, `teleop` (the identity line 0..0.040 m) for teleop_collect data, which
+already holds the robot's own widths. training_data_choice() reads which one a checkpoint's dataset needs.
+
 Training's gripper_width is the ArUco marker distance on the handheld fingers (pick1 datasets: about 0.051 m closed on
 the eraser to 0.090 m open). The robot's printed fingers open 0 to 0.040 m. One straight line through two matching
 points, used both ways:
@@ -14,12 +18,46 @@ PC closes with grasp() and holds wherever the object stops the fingers.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
+import yaml
 
 KEYS = ("training_closed_m", "training_open_m", "robot_closed_m", "robot_open_m")
+CHOICES = ("regular", "teleop")          # config/policy.yaml gripper_maps; `policy_deploy check|run --regular|--teleop`
+TELEOP_SOURCE_KIND = "teleop_collect"    # package.json source.kind of a teleop-train dataset
+
+
+def training_data_choice(checkpoint: Path) -> tuple[str | None, str]:
+    """Which gripper map the checkpoint's training data needs: ("teleop" | "regular" | None, what was found).
+
+    The run folder is <data>/<folder>/policy/<run>/checkpoints/<file>.ckpt; its run_config/config.yaml names the
+    dataset (task.dataset.dataset_path), whose laptop copy is <data>/<folder>/package/<dataset>/package.json.
+    source.kind teleop_collect -> "teleop"; a package.json without source (umiproc, the handheld rig) -> "regular";
+    anything else, or nothing found -> None (the caller trusts the operator's choice)."""
+    run = checkpoint.parent.parent
+    config = run / "run_config" / "config.yaml"
+    try:
+        cfg = yaml.safe_load(config.read_text(encoding="utf-8"))
+        trained = cfg["task"]["dataset"]["dataset_path"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as e:
+        return None, f"cannot read the training dataset from {config} ({type(e).__name__})"
+    name = Path(str(trained)).name.removesuffix(".zarr.zip").removesuffix(".zarr")
+    package = run.parent.parent / "package" / name / "package.json"
+    try:
+        meta = json.loads(package.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return None, f"dataset {name}: no readable {package} ({type(e).__name__})"
+    source = meta.get("source") if isinstance(meta, dict) else None
+    if source is None:
+        return "regular", f"dataset {name}: handheld rig data (package.json has no source)"
+    kind = source.get("kind") if isinstance(source, dict) else None
+    if kind == TELEOP_SOURCE_KIND:
+        return "teleop", f"dataset {name}: {TELEOP_SOURCE_KIND} data"
+    return None, f"dataset {name}: unknown source.kind {kind!r} in {package}"
 
 
 @dataclass(frozen=True)

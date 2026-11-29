@@ -59,7 +59,7 @@ def demos(tmp_path) -> Path:
 
 def _settings(policy_station, **section) -> Settings:
     return Settings.load(policy_station({"kind": "diffusion", "checkpoint": "b.ckpt", "device": "cpu", **section},
-                                        python=TORCH_PY), mock=False)
+                                        python=TORCH_PY), mock=False, gripper="regular")
 
 
 def _loaded(prompting: bool = True, split_info=SPLIT_INFO) -> LoadedModel:

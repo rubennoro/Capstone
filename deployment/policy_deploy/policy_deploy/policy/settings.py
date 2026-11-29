@@ -4,7 +4,9 @@
 # checkpoint path through contracts.resolve_path; adds precision (fp32 | bf16) and mock_kind (the kind that runs
 # under --mock); the session folder is the process's (ProcessArgs), not part of the settings; session_root kept;
 # adds prompt_dataset (a path, like checkpoint) and prompt_split (train | val | all) for a prompting checkpoint;
-# adds gripper_map (handheld <-> robot widths, policy/gripper_map.py).
+# adds gripper_map (handheld <-> robot widths, policy/gripper_map.py); 2026-11-29: config/policy.yaml holds
+# gripper_maps (regular, teleop) and load(..., gripper=) picks one (`policy_deploy check|run --regular|--teleop`),
+# refused when it does not match the checkpoint's training data; gripper_maps may not be set in station.yaml.
 """Settings: config/policy.yaml + the station's `policy:` section, validated (STRUCTURE.md 5.3)."""
 
 from __future__ import annotations
@@ -15,8 +17,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from policy_deploy.contracts import Station, StationError, load_config, resolve_path
+from policy_deploy.contracts.config_merge import from_station
 from policy_deploy.policy.errors import SettingsError
-from policy_deploy.policy.gripper_map import GripperMap
+from policy_deploy.policy.gripper_map import CHOICES as GRIPPER_CHOICES
+from policy_deploy.policy.gripper_map import GripperMap, training_data_choice
 from policy_deploy.policy.policy_factory import KINDS
 
 SECTION = "policy"
@@ -47,7 +51,11 @@ class Settings:
     precision: str                         # fp32 | bf16 (autocast around predict_action)
     prompt_dataset: Path | None            # the demos a prompting checkpoint is prompted with (.zarr.zip)
     prompt_split: str                      # train | val | all
-    gripper_map: GripperMap | None         # handheld <-> robot widths (kind diffusion); None: unchanged
+    gripper: str | None                    # regular | teleop (--regular | --teleop); None: not chosen (kind
+                                           # diffusion then refuses to load)
+    gripper_map: GripperMap | None         # gripper_maps[gripper]; None when gripper is None
+    gripper_training: str                  # what the checkpoint's training data needs, in words (self_check row)
+    gripper_training_known: bool           # False: the training data could not be classified (the choice is trusted)
     warmup_inferences: int
     warmup_gripper_width_m: float
     reset_max_s: float
@@ -57,8 +65,10 @@ class Settings:
     key_map: Mapping[str, Mapping[str, str]]
 
     @classmethod
-    def load(cls, station_file: Path | None, mock: bool) -> "Settings":
-        """Raises SettingsError listing every problem (the station's and this section's)."""
+    def load(cls, station_file: Path | None, mock: bool, gripper: str | None = None) -> "Settings":
+        """Raises SettingsError listing every problem (the station's and this section's). gripper: regular |
+        teleop, the operator's --regular | --teleop; None when nothing will be served (the probe), and kind diffusion
+        refuses to load without it."""
         try:
             station = Station.load(station_file, mock=mock)
             cfg = load_config(SECTION, station)
@@ -104,13 +114,8 @@ class Settings:
         _check(problems, source, "prompt_split", prompt_split, prompt_split in PROMPT_SPLITS,
                " or ".join(PROMPT_SPLITS))
 
-        gripper_cfg = cfg.get("gripper_map")
-        gripper_map: GripperMap | None = None
-        if gripper_cfg is not None:
-            gripper_problems = GripperMap.problems(gripper_cfg)
-            problems.extend(f"{source}: {SECTION}.gripper_map: {p}" for p in gripper_problems)
-            if not gripper_problems:
-                gripper_map = GripperMap.from_config(gripper_cfg)
+        gripper_map, training, known = _gripper(problems, source, station, cfg, gripper, active_kind,
+                                                checkpoint_path)
 
         _check(problems, source, "device", cfg.get("device"), cfg.get("device") in ("cuda", "cpu"), "cuda or cpu")
         steps = cfg.get("diffusion_steps")
@@ -151,7 +156,8 @@ class Settings:
             kind=kind, mock=mock, mock_kind=mock_kind, active_kind=active_kind, endpoint=station.policy_endpoint(),
             session_root=station.session_root, station_file=station.path, checkpoint=checkpoint_path,
             device=cfg["device"], diffusion_steps=steps, precision=precision, prompt_dataset=prompt_dataset_path,
-            prompt_split=prompt_split, gripper_map=gripper_map, warmup_inferences=warmups,
+            prompt_split=prompt_split, gripper=gripper, gripper_map=gripper_map, gripper_training=training,
+            gripper_training_known=known, warmup_inferences=warmups,
             warmup_gripper_width_m=float(width), reset_max_s=float(cfg["reset_max_s"]), poll_s=float(cfg["poll_s"]),
             self_check_timeout_s=float(cfg["self_check_timeout_s"]), training_timing=dict(timing),
             key_map={part: dict(key_map[part]) for part in ("obs", "action")},
@@ -170,6 +176,35 @@ class Settings:
                 value = copy.deepcopy(dict(value))
             out[name] = value
         return out
+
+
+def _gripper(problems: list[str], source: str, station: Station, cfg: Mapping[str, Any], gripper: str | None,
+             active_kind: str | None, checkpoint: Path | None) -> tuple[GripperMap | None, str, bool]:
+    """gripper_maps[gripper], checked; a choice that does not match the checkpoint's training data is a problem."""
+    if from_station(station, SECTION, "gripper_maps"):
+        problems.append(f"{source}: {SECTION}.gripper_maps: not settable in station.yaml: the map is chosen by "
+                        f"policy_deploy check|run --regular|--teleop (config/policy.yaml holds both)")
+    maps: dict[str, GripperMap] = {}
+    maps_cfg = cfg.get("gripper_maps")
+    if not isinstance(maps_cfg, Mapping) or set(maps_cfg) != set(GRIPPER_CHOICES):
+        problems.append(f"config/policy.yaml: {SECTION}.gripper_maps: expected a map with exactly "
+                        f"{', '.join(GRIPPER_CHOICES)}, got {maps_cfg!r}")
+    else:
+        for name in GRIPPER_CHOICES:
+            map_problems = GripperMap.problems(maps_cfg[name])
+            problems.extend(f"config/policy.yaml: {SECTION}.gripper_maps.{name}: {p}" for p in map_problems)
+            if not map_problems:
+                maps[name] = GripperMap.from_config(maps_cfg[name])
+    if gripper is not None and gripper not in GRIPPER_CHOICES:
+        problems.append(f"gripper: expected {' or '.join(GRIPPER_CHOICES)}, got {gripper!r}")
+        return None, "", False
+    if active_kind != "diffusion" or checkpoint is None:
+        return maps.get(gripper) if gripper else None, f"not used by kind {active_kind}", True
+    needed, detail = training_data_choice(checkpoint)
+    if gripper is not None and needed is not None and needed != gripper:
+        problems.append(f"--{gripper} does not match the checkpoint: {detail}: use --{needed} "
+                        f"({checkpoint.parent.parent.name})")
+    return maps.get(gripper) if gripper else None, detail, needed is not None
 
 
 def _check(problems: list[str], source: str, key: str, value: Any, ok: bool, expected: str) -> None:

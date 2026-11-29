@@ -3,7 +3,8 @@
 # processes come from processes.py (no launch.py loader); the station rows of STRUCTURE.md 9.2 (station.yaml,
 # deploy_contracts, the three contract files, laptop address, Wi-Fi, commit, disk) instead of the TCP triangle;
 # timeouts from config/launcher.yaml (+ station launcher:); messages start with `policy_deploy:`; the log is
-# logs/launcher.log; the PC is never started or stopped.
+# logs/launcher.log; the PC is never started or stopped; 2026-11-29: gripper (--regular | --teleop) goes to the
+# policy process.
 """Launcher: `policy_deploy check` and `policy_deploy run` (STRUCTURE.md 9.2, 9.3)."""
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ from policy_deploy.launcher import check_helpers
 from policy_deploy.launcher.check_result import CheckResult, exit_code, print_table
 from policy_deploy.launcher.errors import LaunchError
 from policy_deploy.launcher.managed_process import ManagedProcess
-from policy_deploy.launcher.processes import PROCESS_CLASSES, ManagerProcess
+from policy_deploy.launcher.processes import PROCESS_CLASSES, ManagerProcess, PolicyProcess
 from policy_deploy.launcher.session import Session
 
 LOG_FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
@@ -87,9 +88,10 @@ class Launcher:
     ORDER = ("fake_pc", "frames", "policy", "manager")      # STRUCTURE.md 9.1; not a setting
 
     def __init__(self, station: Station, mock: bool, processes: Sequence[ManagedProcess] | None = None,
-                 settings: LauncherSettings | None = None) -> None:
+                 settings: LauncherSettings | None = None, gripper: str | None = None) -> None:
         self.station = station
         self.mock = mock
+        self.gripper = gripper                      # regular | teleop (policy_deploy check|run --regular|--teleop)
         self.settings = settings if settings is not None else LauncherSettings.load(station)
         if processes is None:
             processes = self._build()
@@ -109,6 +111,8 @@ class Launcher:
             cls = PROCESS_CLASSES[name]
             if cls is ManagerProcess:
                 out.append(ManagerProcess(self.station, self.mock, None, fake_pc=self.settings.fake_pc))
+            elif cls is PolicyProcess:
+                out.append(PolicyProcess(self.station, self.mock, None, gripper=self.gripper))
             else:
                 out.append(cls(self.station, self.mock, None))
         return out

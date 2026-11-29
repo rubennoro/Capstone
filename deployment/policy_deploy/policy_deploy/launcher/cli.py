@@ -1,8 +1,10 @@
 # adapted from rnoro/deployment:deployment/deploy/deploy/cli.py @ 91b178b
 # changes: command name policy_deploy; the default station is deployment/policy_deploy/station.yaml; a station that
 # does not load is the failing `station.yaml` row of the table (one row per problem), then exit 2; the namespace-
-# shadowing message is gone (the package name policy_deploy is not a folder of deployment/).
-"""The `policy_deploy` command: `policy_deploy check | run [--station FILE] [--mock]` (STRUCTURE.md 9.2, 9.3), and
+# shadowing message is gone (the package name policy_deploy is not a folder of deployment/); 2026-11-29: check and
+# run need --regular or --teleop (the gripper map, config/policy.yaml gripper_maps), passed to the policy process.
+"""The `policy_deploy` command: `policy_deploy check | run --regular|--teleop [--station FILE] [--mock]`
+(STRUCTURE.md 9.2, 9.3), and
 `policy_deploy use RUN_FOLDER | hold_still` (use_policy.py)."""
 from __future__ import annotations
 
@@ -21,6 +23,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     common.add_argument("--station", type=Path, default=None, metavar="FILE",
                         help="the station file (default: deployment/policy_deploy/station.yaml)")
     common.add_argument("--mock", action="store_true", help="the laptop alone: fake Pi, fake PC on 127.0.0.1")
+    gripper = common.add_mutually_exclusive_group(required=True)
+    gripper.add_argument("--regular", dest="gripper", action="store_const", const="regular",
+                         help="handheld-rig policies (PICK_TEST1, PICK_DOUBLE): the handheld <-> robot width map")
+    gripper.add_argument("--teleop", dest="gripper", action="store_const", const="teleop",
+                         help="teleop_collect policies (teleop_marker): widths unchanged (0-0.040 m)")
     parser = argparse.ArgumentParser(prog="policy_deploy", description="Check and run the laptop's processes.")
     commands = parser.add_subparsers(dest="command", required=True, metavar="{check,run}")
     commands.add_parser("check", parents=[common], help="is everything ready? one table of every check")
@@ -66,7 +73,8 @@ def _use(args: argparse.Namespace) -> int:
     if choice.label != up.HOLD_STILL and up.frames_settled() is False:
         print("note: contracts/frames.yaml says settled: false, so check/run refuse a trained policy on the real arm "
               "(--mock works)")
-    print(f"policy_deploy use: station.yaml now runs {choice.label}. Next: policy_deploy check")
+    print(f"policy_deploy use: station.yaml now runs {choice.label}. Next: policy_deploy check --regular "
+          f"(handheld-rig runs) or --teleop (teleop_marker runs)")
     return 0
 
 
@@ -76,7 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _use(args)
     try:
         station = Station.load(args.station, args.mock)
-        launcher = Launcher(station, args.mock)
+        launcher = Launcher(station, args.mock, gripper=args.gripper)
     except StationError as exc:
         rows = [CheckResult("station", "station.yaml", "fail", problem) for problem in exc.problems]
         print_table(rows, sys.stdout)

@@ -2,7 +2,8 @@
 # changes: passes policy.precision to the runner (and reports it in describe()); memory_stats() gives the CUDA
 # allocator's peaks for startup.json; imports; from_settings serves a prompting checkpoint as PromptableDiffusionPolicy
 # (needs policy.prompt_dataset) and refuses prompt_dataset for a plain one (as detached_inference's --dataset-path);
-# policy.gripper_map converts the widths (robot -> model on the way in, model -> robot on the way out)
+# policy.gripper_map converts the widths (robot -> model on the way in, model -> robot on the way out); 2026-11-29:
+# from_settings refuses to load without a gripper choice (settings.gripper, --regular | --teleop)
 """DiffusionPolicy: a trained diffusion checkpoint (torch; STRUCTURE.md 5.2).
 
 from_settings: a plain checkpoint -> DiffusionPolicy; a prompting one (shape_meta.use_prompting) ->
@@ -46,7 +47,11 @@ class DiffusionPolicy(Policy):
 
     @classmethod
     def from_settings(cls, settings: "Settings") -> "DiffusionPolicy":
-        loaded = CheckpointLoader(settings.training_timing).load(settings.checkpoint, settings.device,
+        if settings.gripper is None or settings.gripper_map is None:
+            raise PolicyLoadError("no gripper map chosen (regular or teleop)",
+                                  "start with policy_deploy run --regular or --teleop "
+                                  "(alone: python -m policy_deploy.policy --gripper regular|teleop)")
+        loaded =CheckpointLoader(settings.training_timing).load(settings.checkpoint, settings.device,
                                                                  settings.diffusion_steps)
         if loaded.uses_prompting:
             if settings.prompt_dataset is None:

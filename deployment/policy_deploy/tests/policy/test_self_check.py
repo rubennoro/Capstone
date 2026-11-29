@@ -32,7 +32,7 @@ def smi(info="NVIDIA GeForce RTX 3050 Ti Laptop GPU, 7, 4096, [N/A]", apps=""):
 
 def _run(station, mock: bool, nvidia_smi=no_smi) -> list[dict]:
     out = io.StringIO()
-    SelfCheck(station, mock, out, as_json=True, nvidia_smi=nvidia_smi).run()
+    SelfCheck(station, mock, out, as_json=True, nvidia_smi=nvidia_smi, gripper="regular").run()
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 

@@ -67,7 +67,7 @@ def write_run_station(tmp_path: Path, script: list[dict], fake_pc: dict | None =
 
 def run_policy_deploy(station: Path, timeout_s: float = 150.0) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    return subprocess.run([sys.executable, "-m", "policy_deploy", "run", "--mock", "--station", str(station)],
+    return subprocess.run([sys.executable, "-m", "policy_deploy", "run", "--mock", "--regular", "--station", str(station)],
                           cwd=paths.folder(), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           timeout=timeout_s, env=env)
 

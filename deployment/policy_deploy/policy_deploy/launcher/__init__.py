@@ -1,4 +1,4 @@
-"""policy_deploy.launcher: `policy_deploy check | run [--station FILE] [--mock]` for the laptop's processes
+"""policy_deploy.launcher: `policy_deploy check | run --regular|--teleop [--station FILE] [--mock]` for the laptop's processes
 (STRUCTURE.md section 9).
 
 It imports only the standard library, yaml, policy_deploy.contracts and deploy_contracts, never a process subpackage:
