@@ -10,10 +10,15 @@ Running status between working sessions. Update it at the end of each conversati
   cancelling, deleting). Read-only checks are fine. Auto mode blocks writing files on the cluster over ssh: commit the
   script and `git pull` on the cluster, or have the user run `scp`.
 
-## Current state (2026-11-20, branch `rnoro/final-deployment`)
+## Current state (2026-11-29, branch `rnoro/final-deployment`)
 
 - **Deployment on the real Panda:** Pi 5 (cameras) → laptop (`deployment/policy_deploy`: frames, policy, manager) →
-  PC (`deployment/control_deploy`: franka_control). It runs end to end. The latest commit is `f632576`, pushed.
+  PC (`deployment/control_deploy`: franka_control). It runs end to end. The latest commit is `f3ccf96`, pushed.
+  - **Gripper flag (f3ccf96):** `policy_deploy check|run` need `--regular` (handheld-rig runs: PICK_TEST1, PICK_DOUBLE)
+    or `--teleop` (teleop_marker runs: widths pass through 0–0.040 m). A flag that does not fit the run's dataset
+    (`package.json` source.kind) is refused. Before it, teleop policies would have got the handheld width map.
+  - **Teleop setup checked 2026-11-29:** the 24 teleop_marker episodes started at the committed `q_start_rad` (the PC
+    was at `abba9e8`); TCP 0.23565 m, gripper max 0.04 m and rig `rig_pi_v3_640` match today's. Keep `q_start_rad`.
   - How to run trials: [deployment/policy_deploy/DIRECTIONS.md](deployment/policy_deploy/DIRECTIONS.md), "Running trials".
     - It starts with a U/F/D/RUN block to paste into both terminals and lists all 14 trained policies.
     - It covers recording each trial with `probe --live 10 --save` plus a NOTES.md.
@@ -42,15 +47,11 @@ Running status between working sessions. Update it at the end of each conversati
 
 ## Next time
 
-1. Fix the start pose, on the arm:
-   1. With the arm low, measure fingertips to table with a ruler. Is the table at base z ≈ 0?
-   2. Press `h`, then `p`, then run `pc_probe --start-pose`.
-   3. If it is wrong, hand-guide a start about 16–20 cm above the table and tilted about 48°.
-   4. Paste the printed `q_start_rad` into the PC's `control_deploy/station.yaml`.
-   5. Commit, push, and pull on the laptop.
-2. Rerun run_002 (double-62) and compare the clamp counts with [TRIALS.md](deployment/policy_deploy/TRIALS.md).
-   Add a row for each new trial.
-3. Optional ideas, offered but not started:
-   - measure the start heights of the pick1-double-v2 demos;
-   - add a `probe --video` option;
-   - look into the 100 ms ultrawide pair spacing.
+1. Teleop trials on the arm, same setup as the demos (40 mm printed kit, same `q_start_rad`):
+   1. On the PC: `git log -1` is `f632576` or later, and `station.yaml` `q_start_rad` is unchanged.
+   2. Both terminals: `RUN=$D/teleop_marker/policy/run_002_2026-11-20; G=--teleop`; then `$U $RUN $F`,
+      `check $G`, `run $G`. Marker on the demos' approach line (sim passes: 2–8 cm ahead).
+   3. Add a row per trial to [TRIALS.md](deployment/policy_deploy/TRIALS.md).
+2. Handheld policies (PICK_DOUBLE aims below the table): a start-pose change for them would also move the teleop
+   start, so don't edit `q_start_rad` for them; use a separate start pose if needed.
+3. STRUCTURE.md §5.3 and §9.2/9.3 still describe the old single `gripper_map` and the commands without the flag.
